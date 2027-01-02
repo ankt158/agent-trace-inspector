@@ -9,7 +9,7 @@ An agent can appear successful at the root while an underlying tool failed or it
 ## Features
 
 - Validates each trace's parent-child graph, unique spans, root agent and time intervals, independently of input ordering.
-- Measures end-to-end root latency and tool latency (nearest-rank p50/p95/max), root success, recovered failures, tool calls, errors and supplied token/cost usage.
+- Measures end-to-end root latency and tool latency (nearest-rank p50/p95/max), root success, recovered failures, tool calls, errors and supplied token/cost usage. Tool wall-clock coverage counts overlapping or nested tool intervals only once per trace.
 - Configurable per-trace limits for duration, cost, tool-call count and an explicit tool allowlist; optional recovered-error tolerance.
 - JSON report suitable for CI, with exit code 1 on policy failure when gating is enabled.
 - Bounded JSONL parsing without arbitrary payload fields; no raw trace/span identifiers or unapproved tool names in output.
@@ -97,7 +97,7 @@ One complete span per UTF-8 line; each root is an `agent` with a null parent. A 
 
 See [examples/minimal.jsonl](examples/minimal.jsonl) for a passing fixture. The parser rejects duplicate JSON keys, extra fields, oversized lines (>65,536 bytes), or more than 100,000 spans. The Python API applies the same span field and count limits to in-memory Span objects. Conversion from provider/OpenTelemetry format is a separate pre-processing responsibility.
 
-Latency percentiles use nearest rank; p95 for three traces is therefore the highest value. Root durations, rather than sums of span durations, represent elapsed time. Policy failure counts count each violated rule once per trace; their sum may exceed the failed-trace count. Cost is reported in micro-USD (1,000,000 micro-USD = $1) and is not independently priced.
+Latency percentiles use nearest rank; p95 for three traces is therefore the highest value. Root durations, rather than sums of span durations, represent elapsed time. Tool active time sums the union of tool intervals within each trace; overlap time is total tool span duration minus union duration (not the duration of simultaneous calls when three or more overlap). Across separate traces, these metrics are summed without assuming a shared global clock. Policy failure counts count each violated rule once per trace; their sum may exceed the failed-trace count. Cost is reported in micro-USD (1,000,000 micro-USD = $1) and is not independently priced.
 
 ## Tests
 

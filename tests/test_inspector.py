@@ -122,6 +122,27 @@ class MetricsTests(unittest.TestCase):
         report = analyze(spans[:5], self.policy)
         self.assertEqual(report["traces"]["latency"]["max_ms"], 800)
 
+    def test_tool_active_time_counts_overlap_only_once(self):
+        report = analyze(load_demo(), self.policy)["tools"]
+        self.assertEqual(report["active_time_total_ms"], 5400)
+        self.assertEqual(report["overlap_time_total_ms"], 140)
+        self.assertEqual(report["active_time_per_trace"], {
+            "count": 3, "p50_ms": 300, "p95_ms": 5000, "max_ms": 5000
+        })
+
+    def test_tool_active_time_nested_disjoint_zero_duration(self):
+        root = Span("x", "root", None, "agent", "root", 0, 100, "ok")
+        spans = [
+            root, Span("x", "a", "root", "tool", "lookup", 10, 40, "ok"),
+            Span("x", "b", "a", "tool", "lookup", 12, 15, "ok"),
+            Span("x", "c", "root", "tool", "lookup", 50, 70, "ok"),
+            Span("x", "d", "root", "tool", "lookup", 90, 90, "ok"),
+        ]
+        report = analyze(spans, self.policy)["tools"]
+        self.assertEqual(report["active_time_total_ms"], 50)
+        self.assertEqual(report["overlap_time_total_ms"], 3)
+        self.assertEqual(analyze([root], self.policy)["tools"]["active_time_total_ms"], 0)
+
     def test_custom_budgets(self):
         policy = Policy(allowed_tools=self.policy.allowed_tools, max_cost_microusd=2999, max_tool_calls=1)
         result = analyze(load_demo()[:5], policy)

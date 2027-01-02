@@ -43,6 +43,16 @@ def _latency(values: list[int]) -> dict:
     }
 
 
+def _union_ms(intervals: list[tuple[int, int]]) -> int:
+    """Time covered by one or more intervals, counting overlaps only once."""
+    total = 0
+    end = -1
+    for start, stop in sorted(intervals):
+        total += max(0, stop - max(end, start))
+        end = max(end, stop)
+    return total
+
+
 def analyze(spans: list[Span], policy: Policy) -> dict:
     traces = group_and_validate(spans)
     if not traces:
@@ -50,6 +60,8 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
 
     trace_durations: list[int] = []
     tool_durations: list[int] = []
+    tool_active_ms: list[int] = []
+    tool_overlap_ms: list[int] = []
     tool_buckets: dict[str, list[Span]] = {}
     failures = Counter()
     error_traces = passed = successful_roots = 0
@@ -59,6 +71,9 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
         root = trace[0]
         trace_durations.append(root.duration_ms)
         tools = [s for s in trace if s.kind == "tool"]
+        elapsed_tools = _union_ms([(s.start_ms, s.end_ms) for s in tools])
+        tool_active_ms.append(elapsed_tools)
+        tool_overlap_ms.append(sum(s.duration_ms for s in tools) - elapsed_tools)
         has_error = any(s.status == "error" for s in trace)
         trace_cost = sum(s.cost_microusd for s in trace)
         total_cost += trace_cost
@@ -98,6 +113,9 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
         },
         "tools": {
             "calls": len(tool_durations),
+            "active_time_per_trace": _latency(tool_active_ms),
+            "active_time_total_ms": sum(tool_active_ms),
+            "overlap_time_total_ms": sum(tool_overlap_ms),
             "errors": sum(s.status == "error" for items in tool_buckets.values() for s in items),
             "latency": _latency(tool_durations),
             "by_name": {
