@@ -95,7 +95,7 @@ One complete span per UTF-8 line; each root is an `agent` with a null parent. A 
 {"trace_id":"example","span_id":"tool1","parent_id":"root","kind":"tool","name":"lookup","start_ms":50,"end_ms":150,"status":"ok"}
 ```
 
-See [examples/minimal.jsonl](examples/minimal.jsonl) for a passing fixture. The parser rejects duplicate JSON keys, extra fields, oversized lines (>65,536 bytes), or more than 100,000 spans. Conversion from provider/OpenTelemetry format is a separate pre-processing responsibility.
+See [examples/minimal.jsonl](examples/minimal.jsonl) for a passing fixture. The parser rejects duplicate JSON keys, extra fields, oversized lines (>65,536 bytes), or more than 100,000 spans. The Python API applies the same span field and count limits to in-memory Span objects. Conversion from provider/OpenTelemetry format is a separate pre-processing responsibility.
 
 Latency percentiles use nearest rank; p95 for three traces is therefore the highest value. Root durations, rather than sums of span durations, represent elapsed time. Policy failure counts count each violated rule once per trace; their sum may exceed the failed-trace count. Cost is reported in micro-USD (1,000,000 micro-USD = $1) and is not independently priced.
 

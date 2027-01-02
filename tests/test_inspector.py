@@ -51,6 +51,20 @@ class InputTests(unittest.TestCase):
             with self.subTest(length=len(name)), self.assertRaises(TraceInputError):
                 read_spans(encode([dict(demo_rows()[0], name=name)]))
 
+    def test_direct_api_cannot_bypass_validation(self):
+        root = load_demo()[0]
+        for bad in (replace(root, end_ms=-1), replace(root, input_tokens=True),
+                    replace(root, name="private\nname"), replace(root, status="bogus"),
+                    replace(root, parent_id=10), {"span_id": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(TraceInputError):
+                analyze([bad], Policy())
+
+    def test_direct_api_count_limit(self):
+        from unittest.mock import patch
+        with patch("agent_trace_inspector.model.MAX_SPANS", 1):
+            with self.assertRaisesRegex(TraceInputError, "span count limit"):
+                analyze(load_demo(), Policy())
+
     def test_duplicate_span_id(self):
         spans = load_demo()
         with self.assertRaisesRegex(TraceInputError, "duplicate span"):
