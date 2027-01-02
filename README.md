@@ -11,7 +11,7 @@ An agent can appear successful at the root while an underlying tool failed or it
 - Validates each trace's parent-child graph, unique spans, root agent and time intervals, independently of input ordering.
 - Measures end-to-end root latency and tool latency (nearest-rank p50/p95/max), root success, recovered failures, tool calls, errors and supplied token/cost usage. Tool wall-clock coverage counts overlapping or nested tool intervals only once per trace.
 - Separate aggregate model-call count, errors, latency and incremental usage, alongside a count of successful roots with child errors. Model names are never reported.
-- Configurable per-trace limits for duration, cost, tool-call count and an explicit tool allowlist; optional recovered-error tolerance.
+- Configurable per-trace limits for duration, cost, optional combined input/output token count, tool-call count and an explicit tool allowlist; optional recovered-error tolerance.
 - JSON report suitable for CI, with exit code 1 on policy failure when gating is enabled.
 - Bounded JSONL parsing without arbitrary payload fields; no raw trace/span identifiers or unapproved tool names in output.
 
@@ -83,7 +83,7 @@ agent-trace-inspector inspect synthetic.jsonl \
   --max-cost-microusd 100000 --gate
 ```
 
-Pipe from stdin with `agent-trace-inspector inspect -`. The default allowlist is empty (deny all tool names). Repeat `--allow-tool` to explicitly permit more. Use `--allow-recovered-errors` when child errors are intentionally tolerated; root errors always fail, and error metrics are retained.
+Pipe from stdin with `agent-trace-inspector inspect -`. The default allowlist is empty (deny all tool names). Use `--max-trace-tokens N` to enforce the sum of incremental input and output tokens per trace (disabled by default). Repeat `--allow-tool` to explicitly permit more. Use `--allow-recovered-errors` when child errors are intentionally tolerated; root errors always fail, and error metrics are retained.
 
 Exit codes: **0** valid analysis (without `--gate`, policy failures are informational), **1** at least one trace failed with `--gate`, **2** invalid or unreadable input / invalid command or policy arguments.
 

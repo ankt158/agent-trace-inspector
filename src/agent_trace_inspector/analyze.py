@@ -16,6 +16,7 @@ class Policy:
     max_cost_microusd: int = 100_000
     max_tool_calls: int = 10
     fail_on_any_error: bool = True
+    max_trace_tokens: int | None = None
 
     def __post_init__(self) -> None:
         if not all(valid_identifier(name) for name in self.allowed_tools):
@@ -23,6 +24,10 @@ class Policy:
         for bound in (self.max_trace_ms, self.max_cost_microusd, self.max_tool_calls):
             if type(bound) is not int or not 0 <= bound <= MAX_NUMBER:
                 raise ValueError("policy bounds must be nonnegative integers within limit")
+        if self.max_trace_tokens is not None and (
+            type(self.max_trace_tokens) is not int or not 0 <= self.max_trace_tokens <= MAX_NUMBER
+        ):
+            raise ValueError("token budget must be a nonnegative integer within limit")
 
 
 def percentile(values: list[int], probability: float) -> int | None:
@@ -87,8 +92,10 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
         recovered_error_traces += has_error and root.status == "ok"
         trace_cost = sum(s.cost_microusd for s in trace)
         total_cost += trace_cost
-        tokens_in += sum(s.input_tokens for s in trace)
-        tokens_out += sum(s.output_tokens for s in trace)
+        trace_tokens_in = sum(s.input_tokens for s in trace)
+        trace_tokens_out = sum(s.output_tokens for s in trace)
+        tokens_in += trace_tokens_in
+        tokens_out += trace_tokens_out
         successful_roots += root.status == "ok"
         error_traces += has_error
 
@@ -103,6 +110,8 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
             "unapproved_tool": any(s.name not in policy.allowed_tools for s in tools),
             "trace_latency": root.duration_ms > policy.max_trace_ms,
             "cost_budget": trace_cost > policy.max_cost_microusd,
+            "token_budget": policy.max_trace_tokens is not None
+            and trace_tokens_in + trace_tokens_out > policy.max_trace_tokens,
             "tool_call_budget": len(tools) > policy.max_tool_calls,
             "span_error": policy.fail_on_any_error and has_error,
             "root_error": root.status == "error",

@@ -173,6 +173,18 @@ class MetricsTests(unittest.TestCase):
             "cost_budget": 1, "tool_call_budget": 1
         })
 
+    def test_optional_token_budget_is_per_trace_and_inclusive(self):
+        trace = load_demo()[:5]
+        for budget, passed in ((909, 0), (910, 1), (None, 1)):
+            with self.subTest(budget=budget):
+                report = analyze(trace, Policy(allowed_tools=self.policy.allowed_tools,
+                                               max_trace_tokens=budget))
+                self.assertEqual(report["policy"]["passed"], passed)
+                self.assertEqual("token_budget" in report["policy"]["violating_trace_counts"], not passed)
+        for invalid in (-1, True, 1.2, 10**15 + 1):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                Policy(max_trace_tokens=invalid)
+
     def test_recovered_error_can_be_allowed_but_root_failure_cannot(self):
         policy = Policy(allowed_tools=self.policy.allowed_tools, fail_on_any_error=False, max_trace_ms=10000)
         report = analyze(load_demo(), policy)
@@ -214,6 +226,14 @@ class CLITests(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertEqual(invalid.stdout, b"")
         self.assertNotIn(b"not-json", invalid.stderr)
+
+    def test_token_gate_cli(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector"]
+        command = [*invocation, "inspect", "-", "--gate", "--max-trace-tokens", "0"]
+        root = dict(demo_rows()[0], input_tokens=1)
+        gated = subprocess.run(command, input=encode([root]).getvalue(), capture_output=True)
+        self.assertEqual(gated.returncode, 1)
+        self.assertEqual(json.loads(gated.stdout)["policy"]["violating_trace_counts"], {"token_budget": 1})
 
 
 if __name__ == "__main__":

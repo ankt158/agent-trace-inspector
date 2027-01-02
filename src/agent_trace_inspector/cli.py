@@ -20,6 +20,7 @@ def main(argv: list[str] | None = None) -> int:
     inspect.add_argument("--allow-tool", action="append", default=[], metavar="NAME")
     inspect.add_argument("--max-trace-ms", type=int, default=5_000)
     inspect.add_argument("--max-cost-microusd", type=int, default=100_000)
+    inspect.add_argument("--max-trace-tokens", type=int, default=None, help="optional sum of input and output token budget per trace")
     inspect.add_argument("--max-tool-calls", type=int, default=10)
     inspect.add_argument("--allow-recovered-errors", action="store_true", help="ignore child errors for policy gate, not metrics")
     inspect.add_argument("--gate", action="store_true", help="exit 1 if any trace fails policy")
@@ -35,6 +36,7 @@ def main(argv: list[str] | None = None) -> int:
             max_trace_ms=args.max_trace_ms,
             max_cost_microusd=args.max_cost_microusd,
             max_tool_calls=args.max_tool_calls,
+            max_trace_tokens=args.max_trace_tokens,
             fail_on_any_error=not args.allow_recovered_errors,
         )
         if args.file == "-":
