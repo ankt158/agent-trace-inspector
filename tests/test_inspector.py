@@ -143,6 +143,28 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(report["overlap_time_total_ms"], 3)
         self.assertEqual(analyze([root], self.policy)["tools"]["active_time_total_ms"], 0)
 
+    def test_model_metrics_and_recovered_errors(self):
+        report = analyze(load_demo(), self.policy)
+        self.assertEqual(report["traces"]["successful_root_with_child_error_count"], 1)
+        self.assertEqual(report["models"], {
+            "calls": 3, "errors": 0,
+            "latency": {"count": 3, "p50_ms": 300, "p95_ms": 700, "max_ms": 700},
+            "usage": {"input_tokens": 1300, "output_tokens": 150, "cost_microusd": 5000}
+        })
+        self.assertNotIn("toy-model", json.dumps(report))
+
+    def test_model_metrics_distinguish_nonmodel_usage(self):
+        root = replace(load_demo()[0], input_tokens=7, cost_microusd=3)
+        model = replace(load_demo()[1], status="error")
+        report = analyze([root, model], self.policy)
+        self.assertEqual(report["models"]["errors"], 1)
+        self.assertEqual(report["models"]["usage"]["input_tokens"], 300)
+        self.assertEqual(report["usage"]["input_tokens"], 307)
+        empty = analyze([root], self.policy)["models"]
+        self.assertEqual(empty["calls"], 0)
+        self.assertIsNone(empty["latency"]["p95_ms"])
+        self.assertEqual(empty["usage"]["cost_microusd"], 0)
+
     def test_custom_budgets(self):
         policy = Policy(allowed_tools=self.policy.allowed_tools, max_cost_microusd=2999, max_tool_calls=1)
         result = analyze(load_demo()[:5], policy)

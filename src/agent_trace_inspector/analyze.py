@@ -64,6 +64,9 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
     tool_overlap_ms: list[int] = []
     tool_buckets: dict[str, list[Span]] = {}
     failures = Counter()
+    model_durations: list[int] = []
+    model_errors = model_tokens_in = model_tokens_out = model_cost = 0
+    recovered_error_traces = 0
     error_traces = passed = successful_roots = 0
     tokens_in = tokens_out = total_cost = 0
 
@@ -75,6 +78,13 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
         tool_active_ms.append(elapsed_tools)
         tool_overlap_ms.append(sum(s.duration_ms for s in tools) - elapsed_tools)
         has_error = any(s.status == "error" for s in trace)
+        models = [s for s in trace if s.kind == "model"]
+        model_durations.extend(s.duration_ms for s in models)
+        model_errors += sum(s.status == "error" for s in models)
+        model_tokens_in += sum(s.input_tokens for s in models)
+        model_tokens_out += sum(s.output_tokens for s in models)
+        model_cost += sum(s.cost_microusd for s in models)
+        recovered_error_traces += has_error and root.status == "ok"
         trace_cost = sum(s.cost_microusd for s in trace)
         total_cost += trace_cost
         tokens_in += sum(s.input_tokens for s in trace)
@@ -109,6 +119,7 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
             "root_success_count": successful_roots,
             "root_success_rate": successful_roots / count,
             "with_any_error_count": error_traces,
+            "successful_root_with_child_error_count": recovered_error_traces,
             "latency": _latency(trace_durations),
         },
         "tools": {
@@ -126,6 +137,13 @@ def analyze(spans: list[Span], policy: Policy) -> dict:
                 }
                 for name, items in sorted(tool_buckets.items())
             },
+        },
+        "models": {
+            "calls": len(model_durations),
+            "errors": model_errors,
+            "latency": _latency(model_durations),
+            "usage": {"input_tokens": model_tokens_in, "output_tokens": model_tokens_out,
+                      "cost_microusd": model_cost},
         },
         "usage": {"input_tokens": tokens_in, "output_tokens": tokens_out, "cost_microusd": total_cost},
         "policy": {
