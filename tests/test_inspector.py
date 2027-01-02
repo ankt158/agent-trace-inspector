@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import unittest
 from dataclasses import replace
@@ -50,6 +53,20 @@ class InputTests(unittest.TestCase):
         for name in ("", "x\nprivate", "__unapproved__", "x" * 129):
             with self.subTest(length=len(name)), self.assertRaises(TraceInputError):
                 read_spans(encode([dict(demo_rows()[0], name=name)]))
+
+    def test_direct_api_cannot_bypass_validation(self):
+        root = load_demo()[0]
+        for bad in (replace(root, end_ms=-1), replace(root, input_tokens=True),
+                    replace(root, name="private\nname"), replace(root, status="bogus"),
+                    replace(root, parent_id=10), {"span_id": "x"}):
+            with self.subTest(bad=bad), self.assertRaises(TraceInputError):
+                analyze([bad], Policy())
+
+    def test_direct_api_count_limit(self):
+        from unittest.mock import patch
+        with patch("agent_trace_inspector.model.MAX_SPANS", 1):
+            with self.assertRaisesRegex(TraceInputError, "span count limit"):
+                analyze(load_demo(), Policy())
 
     def test_duplicate_span_id(self):
         spans = load_demo()
@@ -108,6 +125,49 @@ class MetricsTests(unittest.TestCase):
         report = analyze(spans[:5], self.policy)
         self.assertEqual(report["traces"]["latency"]["max_ms"], 800)
 
+    def test_tool_active_time_counts_overlap_only_once(self):
+        report = analyze(load_demo(), self.policy)["tools"]
+        self.assertEqual(report["active_time_total_ms"], 5400)
+        self.assertEqual(report["overlap_time_total_ms"], 140)
+        self.assertEqual(report["active_time_per_trace"], {
+            "count": 3, "p50_ms": 300, "p95_ms": 5000, "max_ms": 5000
+        })
+
+    def test_tool_active_time_nested_disjoint_zero_duration(self):
+        root = Span("x", "root", None, "agent", "root", 0, 100, "ok")
+        spans = [
+            root, Span("x", "a", "root", "tool", "lookup", 10, 40, "ok"),
+            Span("x", "b", "a", "tool", "lookup", 12, 15, "ok"),
+            Span("x", "c", "root", "tool", "lookup", 50, 70, "ok"),
+            Span("x", "d", "root", "tool", "lookup", 90, 90, "ok"),
+        ]
+        report = analyze(spans, self.policy)["tools"]
+        self.assertEqual(report["active_time_total_ms"], 50)
+        self.assertEqual(report["overlap_time_total_ms"], 3)
+        self.assertEqual(analyze([root], self.policy)["tools"]["active_time_total_ms"], 0)
+
+    def test_model_metrics_and_recovered_errors(self):
+        report = analyze(load_demo(), self.policy)
+        self.assertEqual(report["traces"]["successful_root_with_child_error_count"], 1)
+        self.assertEqual(report["models"], {
+            "calls": 3, "errors": 0,
+            "latency": {"count": 3, "p50_ms": 300, "p95_ms": 700, "max_ms": 700},
+            "usage": {"input_tokens": 1300, "output_tokens": 150, "cost_microusd": 5000}
+        })
+        self.assertNotIn("toy-model", json.dumps(report))
+
+    def test_model_metrics_distinguish_nonmodel_usage(self):
+        root = replace(load_demo()[0], input_tokens=7, cost_microusd=3)
+        model = replace(load_demo()[1], status="error")
+        report = analyze([root, model], self.policy)
+        self.assertEqual(report["models"]["errors"], 1)
+        self.assertEqual(report["models"]["usage"]["input_tokens"], 300)
+        self.assertEqual(report["usage"]["input_tokens"], 307)
+        empty = analyze([root], self.policy)["models"]
+        self.assertEqual(empty["calls"], 0)
+        self.assertIsNone(empty["latency"]["p95_ms"])
+        self.assertEqual(empty["usage"]["cost_microusd"], 0)
+
     def test_custom_budgets(self):
         policy = Policy(allowed_tools=self.policy.allowed_tools, max_cost_microusd=2999, max_tool_calls=1)
         result = analyze(load_demo()[:5], policy)
@@ -115,6 +175,18 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(result["policy"]["violating_trace_counts"], {
             "cost_budget": 1, "tool_call_budget": 1
         })
+
+    def test_optional_token_budget_is_per_trace_and_inclusive(self):
+        trace = load_demo()[:5]
+        for budget, passed in ((909, 0), (910, 1), (None, 1)):
+            with self.subTest(budget=budget):
+                report = analyze(trace, Policy(allowed_tools=self.policy.allowed_tools,
+                                               max_trace_tokens=budget))
+                self.assertEqual(report["policy"]["passed"], passed)
+                self.assertEqual("token_budget" in report["policy"]["violating_trace_counts"], not passed)
+        for invalid in (-1, True, 1.2, 10**15 + 1):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                Policy(max_trace_tokens=invalid)
 
     def test_recovered_error_can_be_allowed_but_root_failure_cannot(self):
         policy = Policy(allowed_tools=self.policy.allowed_tools, fail_on_any_error=False, max_trace_ms=10000)
@@ -157,6 +229,52 @@ class CLITests(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertEqual(invalid.stdout, b"")
         self.assertNotIn(b"not-json", invalid.stderr)
+
+    def test_output_cli_writes_full_report_and_preserves_gate_status(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector", "inspect", "-", "--gate"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            result = subprocess.run([*invocation, "--output", str(path)],
+                                    input=encode(demo_rows()).getvalue(), capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(json.loads(path.read_text())["policy"]["failed"], 3)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+
+    def test_output_cannot_replace_existing_files_or_aliases(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector", "inspect"]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.jsonl"
+            original = encode(demo_rows()).getvalue()
+            source.write_bytes(original)
+            hardlink = Path(directory) / "alias"
+            os.link(source, hardlink)
+            symlink = Path(directory) / "link"
+            symlink.symlink_to(Path(directory) / "absent")
+            for path in (source, hardlink, symlink):
+                result = subprocess.run([*invocation, str(source), "--output", str(path)], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(source.read_bytes(), original)
+            self.assertTrue(symlink.is_symlink())
+            self.assertEqual(set(Path(directory).iterdir()), {source, hardlink, symlink})
+
+    def test_invalid_input_does_not_create_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            result = subprocess.run([sys.executable, "-m", "agent_trace_inspector",
+                                     "inspect", "-", "--output", str(path)],
+                                    input=b"invalid", capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(list(Path(directory).iterdir()), [])
+
+    def test_token_gate_cli(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector"]
+        command = [*invocation, "inspect", "-", "--gate", "--max-trace-tokens", "0"]
+        root = dict(demo_rows()[0], input_tokens=1)
+        gated = subprocess.run(command, input=encode([root]).getvalue(), capture_output=True)
+        self.assertEqual(gated.returncode, 1)
+        self.assertEqual(json.loads(gated.stdout)["policy"]["violating_trace_counts"], {"token_budget": 1})
 
 
 if __name__ == "__main__":

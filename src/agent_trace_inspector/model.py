@@ -62,17 +62,24 @@ def parse_span(raw: bytes) -> Span:
         raise TraceInputError("invalid JSON object") from None
     if not isinstance(row, dict) or not REQUIRED <= set(row) or set(row) - REQUIRED - OPTIONAL:
         raise TraceInputError("unexpected or missing fields")
-    if not all(valid_identifier(row[key]) for key in ("trace_id", "span_id", "name")):
+    return validate_span(Span(**row))
+
+
+def validate_span(span: Span) -> Span:
+    """Apply the same validation to direct Python API calls as JSONL input."""
+    if not isinstance(span, Span):
+        raise TraceInputError("expected Span instance")
+    if not all(valid_identifier(value) for value in (span.trace_id, span.span_id, span.name)):
         raise TraceInputError("invalid identifier")
-    if row["parent_id"] is not None and not valid_identifier(row["parent_id"]):
+    if span.parent_id is not None and not valid_identifier(span.parent_id):
         raise TraceInputError("invalid parent identifier")
-    if row["kind"] not in ("agent", "model", "tool") or row["status"] not in ("ok", "error"):
+    if span.kind not in ("agent", "model", "tool") or span.status not in ("ok", "error"):
         raise TraceInputError("invalid kind or status")
-    if not all(_integer(row.get(key, 0)) for key in ("start_ms", "end_ms", *OPTIONAL)):
+    if not all(_integer(getattr(span, key)) for key in ("start_ms", "end_ms", *OPTIONAL)):
         raise TraceInputError("timestamps and usage must be bounded nonnegative integers")
-    if row["end_ms"] < row["start_ms"]:
+    if span.end_ms < span.start_ms:
         raise TraceInputError("end timestamp precedes start")
-    return Span(**row)
+    return span
 
 
 def read_spans(stream: BinaryIO) -> list[Span]:
@@ -97,8 +104,11 @@ def read_spans(stream: BinaryIO) -> list[Span]:
 
 def group_and_validate(spans: list[Span]) -> list[list[Span]]:
     """Return root-first groups. Reject ambiguous and malformed graphs."""
+    if len(spans) > MAX_SPANS:
+        raise TraceInputError("span count limit exceeded")
     grouped: dict[str, dict[str, Span]] = {}
     for span in spans:
+        validate_span(span)
         group = grouped.setdefault(span.trace_id, {})
         if span.span_id in group:
             raise TraceInputError("duplicate span identifier within trace")
