@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import io
 import json
+import os
+from pathlib import Path
 import subprocess
+import tempfile
 import sys
 import unittest
 from dataclasses import replace
@@ -226,6 +229,44 @@ class CLITests(unittest.TestCase):
         self.assertEqual(invalid.returncode, 2)
         self.assertEqual(invalid.stdout, b"")
         self.assertNotIn(b"not-json", invalid.stderr)
+
+    def test_output_cli_writes_full_report_and_preserves_gate_status(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector", "inspect", "-", "--gate"]
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            result = subprocess.run([*invocation, "--output", str(path)],
+                                    input=encode(demo_rows()).getvalue(), capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertEqual(result.stdout, b"")
+            self.assertEqual(json.loads(path.read_text())["policy"]["failed"], 3)
+            self.assertEqual(list(Path(directory).iterdir()), [path])
+
+    def test_output_cannot_replace_existing_files_or_aliases(self):
+        invocation = [sys.executable, "-m", "agent_trace_inspector", "inspect"]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "source.jsonl"
+            original = encode(demo_rows()).getvalue()
+            source.write_bytes(original)
+            hardlink = Path(directory) / "alias"
+            os.link(source, hardlink)
+            symlink = Path(directory) / "link"
+            symlink.symlink_to(Path(directory) / "absent")
+            for path in (source, hardlink, symlink):
+                result = subprocess.run([*invocation, str(source), "--output", str(path)], capture_output=True)
+                self.assertEqual(result.returncode, 2)
+                self.assertEqual(result.stdout, b"")
+                self.assertEqual(source.read_bytes(), original)
+            self.assertTrue(symlink.is_symlink())
+            self.assertEqual(set(Path(directory).iterdir()), {source, hardlink, symlink})
+
+    def test_invalid_input_does_not_create_output(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "report.json"
+            result = subprocess.run([sys.executable, "-m", "agent_trace_inspector",
+                                     "inspect", "-", "--output", str(path)],
+                                    input=b"invalid", capture_output=True)
+            self.assertEqual(result.returncode, 2)
+            self.assertEqual(list(Path(directory).iterdir()), [])
 
     def test_token_gate_cli(self):
         invocation = [sys.executable, "-m", "agent_trace_inspector"]

@@ -83,9 +83,11 @@ agent-trace-inspector inspect synthetic.jsonl \
   --max-cost-microusd 100000 --gate
 ```
 
+Use `--output report.json` to write the complete JSON report to a **new** path instead of stdout. The CLI creates the report atomically using a same-directory temporary file and a hard link, refusing to overwrite existing files or symlinks; this protects source traces and existing reports. The output filesystem must support regular-file hard links. The report is saved even when a valid analysis fails the policy gate. Invalid input creates no report.
+
 Pipe from stdin with `agent-trace-inspector inspect -`. The default allowlist is empty (deny all tool names). Use `--max-trace-tokens N` to enforce the sum of incremental input and output tokens per trace (disabled by default). Repeat `--allow-tool` to explicitly permit more. Use `--allow-recovered-errors` when child errors are intentionally tolerated; root errors always fail, and error metrics are retained.
 
-Exit codes: **0** valid analysis (without `--gate`, policy failures are informational), **1** at least one trace failed with `--gate`, **2** invalid or unreadable input / invalid command or policy arguments.
+Exit codes: **0** valid analysis (without `--gate`, policy failures are informational), **1** at least one trace failed with `--gate`, **2** invalid or unreadable input / invalid command or policy arguments / report creation failure.
 
 ## JSONL schema and assumptions
 
